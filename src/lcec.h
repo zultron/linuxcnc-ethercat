@@ -141,6 +141,7 @@ typedef struct lcec_master {
   int process_data_len;
   struct lcec_slave *first_slave;
   struct lcec_slave *last_slave;
+  int slave_count;
   lcec_master_data_t *hal_data;
   uint64_t app_time_base;
   uint32_t app_time_period;
@@ -153,6 +154,8 @@ typedef struct lcec_master {
   uint64_t dc_ref;
   uint32_t app_time_last;
   int dc_time_valid_last;
+  int bus_was_complete;
+  int ref_clock_rejoin_wait;
 #endif
 } lcec_master_t;
 

@@ -565,6 +565,8 @@ int rtapi_app_main(void) {
     master->app_time_base = EC_TIMEVAL2NANO(tv);
 #ifdef RTAPI_TASK_PLL_SUPPORT
     master->dc_time_valid_last = 0;
+    master->bus_was_complete = 0;
+    master->ref_clock_rejoin_wait = 0;
     if (master->sync_ref_cycles >= 0) {
       master->app_time_base -= rtapi_get_time();
     }
@@ -816,6 +818,7 @@ int lcec_parse_config(void) {
 
         // add slave to list
         LCEC_LIST_APPEND(master->first_slave, master->last_slave, slave);
+        master->slave_count++;
 
         if (type != NULL) {
           // normal slave
@@ -1514,11 +1517,39 @@ void lcec_write_master(void *arg, long period) {
 #ifdef RTAPI_TASK_PLL_SUPPORT
   // sync master to ref clock
   dc_time = 0;
+  dc_time_valid = 0;
   if (master->sync_ref_cycles < 0) {
-    // get reference clock time to synchronize master cycle
-    dc_time_valid = (ecrt_master_reference_clock_time(master->master, &dc_time) == 0);
-  } else {
-    dc_time_valid = 0;
+    int bus_complete = master->ms.link_up &&
+      master->ms.slaves_responding >= master->slave_count;
+
+    // When slaves come back after being lost (e.g. drives power cycled
+    // while the controller runs), the master rescans the bus, picks the
+    // reference clock and then sets each slave's system time offset from
+    // the application time, one slave after another.  Reading the new
+    // reference clock before its offset is set gives an error of up to
+    // seconds, and the resync below would step the application time in
+    // the middle of that sequence, so the slaves set during the step get
+    // an offset seconds off.  They never sync and stay in SAFEOP ("No
+    // Sync Error").  Keep the application time running freely until all
+    // slaves are back in OP.
+    if (!bus_complete) {
+      if (master->bus_was_complete) {
+        master->ref_clock_rejoin_wait = 1;
+      }
+    } else {
+      master->bus_was_complete = 1;
+      if (master->ref_clock_rejoin_wait && master->ms.al_states == EC_AL_STATE_OP) {
+        master->ref_clock_rejoin_wait = 0;
+      }
+    }
+
+    // get reference clock time to synchronize master cycle; skipped while
+    // configured slaves are missing, where there may be no DC reference
+    // clock and the call fails (and IgH >= 1.6 logs the failure) every
+    // cycle, and while they rejoin (see above)
+    if (bus_complete && !master->ref_clock_rejoin_wait) {
+      dc_time_valid = (ecrt_master_reference_clock_time(master->master, &dc_time) == 0);
+    }
   }
 #endif
 
